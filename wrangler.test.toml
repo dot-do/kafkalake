@@ -1,0 +1,30 @@
+# Test configuration for vitest-pool-workers
+name = "kafkalake-test"
+main = "src/index.ts"
+compatibility_date = "2025-01-29"
+compatibility_flags = ["nodejs_compat"]
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "test-bucket"
+
+[[durable_objects.bindings]]
+name = "PARTITION"
+class_name = "PartitionDO"
+
+[[durable_objects.bindings]]
+name = "CONSUMER_GROUP"
+class_name = "ConsumerGroupDO"
+
+[[durable_objects.bindings]]
+name = "WEBHOOK"
+class_name = "WebhookDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PartitionDO"]
+new_classes = ["ConsumerGroupDO"]
+
+[[migrations]]
+tag = "v2"
+new_classes = ["WebhookDO"]

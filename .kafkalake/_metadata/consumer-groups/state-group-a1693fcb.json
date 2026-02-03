@@ -1,0 +1,9 @@
+{
+  "groupId": "state-group-a1693fcb",
+  "offsets": {
+    "test-rebalance-32b0b31d": {
+      "0": "1n"
+    }
+  },
+  "updatedAt": 1770056774521
+}

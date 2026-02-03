@@ -1,0 +1,1 @@
+{"version":3,"file":"mixpanel.d.ts","sourceRoot":"","sources":["../../src/snippets/mixpanel.ts"],"names":[],"mappings":"AAAA,+GAA+G;AAC/G,OAAO,KAAK,EAAE,mBAAmB,EAAE,cAAc,EAAkB,MAAM,YAAY,CAAA;8BAGzD,cAAc,OAAO,mBAAmB;AAApE,wBAe2B;AAC3B,eAAO,MAAM,SAAS,KAAK,CAAA"}

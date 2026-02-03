@@ -1,0 +1,538 @@
+/**
+ * Simple local mode for KafkaLake
+ *
+ * Stores messages in .kafkalake/{topic}.parquet files.
+ * Consumer offsets stored in parquet key-value metadata.
+ * Auto-escalates to partitioned mode when file > 100MB.
+ */
+
+import type {
+  KafkaLakeMessage,
+  QueryFilter,
+  FindOptions,
+  ConsumerGroupState,
+  StorageBackend,
+} from '../types.js'
+
+/** Default local storage path */
+const DEFAULT_LOCAL_PATH = '.kafkalake'
+
+/** File size threshold for auto-escalation to partitioned mode (100MB) */
+const ESCALATION_THRESHOLD = 100 * 1024 * 1024
+
+/**
+ * Local storage backend using single parquet file per topic
+ */
+export class LocalStorage implements StorageBackend {
+  private readonly basePath: string
+  private readonly messageCache: Map<string, KafkaLakeMessage[]> = new Map()
+  private readonly metadataCache: Map<string, { lowWatermark: bigint; highWatermark: bigint }> = new Map()
+
+  constructor(basePath: string = DEFAULT_LOCAL_PATH) {
+    this.basePath = basePath
+  }
+
+  /**
+   * Get the parquet file path for a topic
+   */
+  private getTopicPath(topic: string): string {
+    return `${this.basePath}/${topic}.parquet`
+  }
+
+  /**
+   * Get consumer group metadata path
+   */
+  private getConsumerGroupPath(groupId: string): string {
+    return `${this.basePath}/_metadata/consumer-groups/${groupId}.json`
+  }
+
+  /**
+   * Read messages from local parquet file
+   */
+  async read(
+    topic: string,
+    _partition: number,
+    startOffset: bigint,
+    maxMessages: number
+  ): Promise<KafkaLakeMessage[]> {
+    const cacheKey = topic
+    const cached = this.messageCache.get(cacheKey) ?? []
+
+    // Filter messages by offset range
+    const filtered = cached.filter(
+      (msg) => msg._offset >= startOffset
+    )
+
+    return filtered.slice(0, maxMessages)
+  }
+
+  /**
+   * Write messages to local parquet file
+   */
+  async write(
+    topic: string,
+    _partition: number,
+    messages: KafkaLakeMessage[]
+  ): Promise<void> {
+    const cacheKey = topic
+    const existing = this.messageCache.get(cacheKey) ?? []
+
+    // Append new messages
+    const updated = [...existing, ...messages]
+    this.messageCache.set(cacheKey, updated)
+
+    // Update metadata
+    const lowWatermark = updated.length > 0 ? updated[0]._offset : 0n
+    const highWatermark = updated.length > 0 ? updated[updated.length - 1]._offset + 1n : 0n
+    this.metadataCache.set(cacheKey, { lowWatermark, highWatermark })
+
+    // TODO: Persist to actual parquet file using hyparquet-writer
+    // For now, messages are kept in memory
+  }
+
+  /**
+   * Get partition metadata
+   */
+  async getMetadata(
+    topic: string,
+    _partition: number
+  ): Promise<{ lowWatermark: bigint; highWatermark: bigint }> {
+    const cacheKey = topic
+    return this.metadataCache.get(cacheKey) ?? { lowWatermark: 0n, highWatermark: 0n }
+  }
+
+  /**
+   * Load consumer group state
+   */
+  async loadConsumerGroup(groupId: string): Promise<ConsumerGroupState | null> {
+    // TODO: Load from actual file
+    return null
+  }
+
+  /**
+   * Save consumer group state
+   */
+  async saveConsumerGroup(state: ConsumerGroupState): Promise<void> {
+    // TODO: Persist to actual file
+  }
+}
+
+/**
+ * Local KafkaLake client for simple single-file mode
+ */
+export class LocalKafkaLake {
+  private readonly storage: LocalStorage
+  private readonly offsetCounters: Map<string, bigint> = new Map()
+  private lastTimestamp: bigint = 0n
+
+  constructor(basePath?: string) {
+    this.storage = new LocalStorage(basePath)
+  }
+
+  /**
+   * Get a unique timestamp that's guaranteed to be greater than the last one
+   */
+  private getUniqueTimestamp(): bigint {
+    const now = getTimestampNano()
+    // Ensure timestamp is always increasing
+    if (now <= this.lastTimestamp) {
+      this.lastTimestamp = this.lastTimestamp + 1n
+    } else {
+      this.lastTimestamp = now
+    }
+    return this.lastTimestamp
+  }
+
+  /**
+   * Produce a message to a topic
+   */
+  async produce<T>(
+    topic: string,
+    value: T,
+    key?: string
+  ): Promise<{ offset: bigint; partition: number }> {
+    // Validate topic name
+    validateTopicName(topic)
+
+    // Validate and serialize value
+    const serializedValue = serializeValue(value)
+
+    const partition = 0 // Local mode uses single partition
+
+    // Get next offset
+    const currentOffset = this.offsetCounters.get(topic) ?? 0n
+    const offset = currentOffset
+    this.offsetCounters.set(topic, currentOffset + 1n)
+
+    // Get unique timestamp (ensure it's always increasing)
+    const timestamp = this.getUniqueTimestamp()
+
+    // Create message with nanosecond precision timestamp
+    const message: KafkaLakeMessage<T> = {
+      _offset: offset,
+      _ts: timestamp,
+      _partition: partition,
+      _key: key,
+      _value: serializedValue,
+    }
+
+    // Write to storage
+    await this.storage.write(topic, partition, [message])
+
+    return { offset, partition }
+  }
+
+  /**
+   * Produce multiple messages
+   */
+  async produceMany<T>(
+    topic: string,
+    values: T[]
+  ): Promise<{ offsets: bigint[]; partition: number }> {
+    // Validate topic name
+    validateTopicName(topic)
+
+    const partition = 0
+    const offsets: bigint[] = []
+    const messages: KafkaLakeMessage<T>[] = []
+
+    const baseOffset = this.offsetCounters.get(topic) ?? 0n
+    const baseTimestamp = this.getUniqueTimestamp()
+
+    for (let i = 0; i < values.length; i++) {
+      const offset = baseOffset + BigInt(i)
+      offsets.push(offset)
+      messages.push({
+        _offset: offset,
+        _ts: baseTimestamp + BigInt(i),
+        _partition: partition,
+        _value: values[i],
+      })
+    }
+
+    // Update last timestamp to account for all messages in batch
+    this.lastTimestamp = baseTimestamp + BigInt(values.length - 1)
+
+    this.offsetCounters.set(topic, baseOffset + BigInt(values.length))
+    await this.storage.write(topic, partition, messages)
+
+    return { offsets, partition }
+  }
+
+  /**
+   * Produce multiple messages with keys and headers
+   */
+  async produceManyWithKeys<T>(
+    topic: string,
+    messages: Array<{ key?: string | number | Uint8Array; value: T; headers?: Record<string, string> }>
+  ): Promise<{ offsets: bigint[]; partition: number }> {
+    // Validate topic name
+    validateTopicName(topic)
+
+    const partition = 0
+    const offsets: bigint[] = []
+    const kafkaMessages: KafkaLakeMessage<T>[] = []
+
+    const baseOffset = this.offsetCounters.get(topic) ?? 0n
+    const baseTimestamp = this.getUniqueTimestamp()
+
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]
+      const offset = baseOffset + BigInt(i)
+      offsets.push(offset)
+
+      // Validate and serialize value
+      const serializedValue = serializeValue(msg.value)
+
+      kafkaMessages.push({
+        _offset: offset,
+        _ts: baseTimestamp + BigInt(i),
+        _partition: partition,
+        _key: msg.key,
+        _value: serializedValue,
+        // Note: headers are part of ProduceMessage but not stored in KafkaLakeMessage
+        // In a full implementation, headers would be stored separately or in metadata
+      })
+    }
+
+    // Update last timestamp to account for all messages in batch
+    this.lastTimestamp = baseTimestamp + BigInt(messages.length - 1)
+
+    this.offsetCounters.set(topic, baseOffset + BigInt(messages.length))
+    await this.storage.write(topic, partition, kafkaMessages)
+
+    return { offsets, partition }
+  }
+
+  /**
+   * Find messages matching a filter
+   */
+  async *find<T>(
+    topic: string,
+    filter?: QueryFilter,
+    options?: FindOptions
+  ): AsyncIterable<KafkaLakeMessage<T>> {
+    const { lowWatermark, highWatermark } = await this.storage.getMetadata(topic, 0)
+    const messages = await this.storage.read(topic, 0, lowWatermark, Number(highWatermark - lowWatermark))
+
+    let count = 0
+    const limit = options?.limit ?? Infinity
+    const skip = options?.skip ?? 0
+
+    for (const msg of messages) {
+      // Apply filter
+      if (filter && !matchesFilter(msg._value, filter)) {
+        continue
+      }
+
+      // Handle skip
+      if (count < skip) {
+        count++
+        continue
+      }
+
+      // Handle limit
+      if (count - skip >= limit) {
+        break
+      }
+
+      yield msg as KafkaLakeMessage<T>
+      count++
+    }
+  }
+
+  /**
+   * Find a single message
+   */
+  async findOne<T>(
+    topic: string,
+    filter?: QueryFilter
+  ): Promise<KafkaLakeMessage<T> | null> {
+    for await (const msg of this.find<T>(topic, filter, { limit: 1 })) {
+      return msg
+    }
+    return null
+  }
+
+  /**
+   * Count messages matching filter
+   */
+  async count(topic: string, filter?: QueryFilter): Promise<number> {
+    let count = 0
+    for await (const _msg of this.find(topic, filter)) {
+      count++
+    }
+    return count
+  }
+
+  /**
+   * Execute SQL query against topics
+   */
+  async sql<T = unknown>(_query: string): Promise<T[]> {
+    // TODO: Integrate with DuckDB or implement query parsing
+    throw new Error('SQL queries not yet implemented in local mode')
+  }
+
+  /**
+   * Consume messages from a topic
+   */
+  async *consume<T>(
+    topic: string,
+    groupId?: string,
+    fromBeginning = false
+  ): AsyncIterable<KafkaLakeMessage<T>> {
+    // Load consumer group state if provided
+    let startOffset = 0n
+    if (groupId && !fromBeginning) {
+      const state = await this.storage.loadConsumerGroup(groupId)
+      if (state?.offsets[topic]?.[0] !== undefined) {
+        startOffset = state.offsets[topic][0]
+      }
+    }
+
+    const { highWatermark } = await this.storage.getMetadata(topic, 0)
+    const messages = await this.storage.read(topic, 0, startOffset, Number(highWatermark - startOffset))
+
+    for (const msg of messages) {
+      yield msg as KafkaLakeMessage<T>
+
+      // Update consumer group offset
+      if (groupId) {
+        await this.storage.saveConsumerGroup({
+          groupId,
+          offsets: { [topic]: { 0: msg._offset + 1n } },
+          updatedAt: Date.now(),
+        })
+      }
+    }
+  }
+}
+
+/**
+ * Get current timestamp in nanoseconds with high precision
+ */
+function getTimestampNano(): bigint {
+  const now = Date.now()
+  // Use performance.now() for sub-millisecond precision
+  const highRes = typeof performance !== 'undefined' ? performance.now() : now
+  // Convert to nanoseconds (approximate sub-ms precision)
+  const ms = Math.floor(highRes)
+  const subMs = (highRes - ms) * 1_000_000
+  return BigInt(ms) * 1_000_000n + BigInt(Math.floor(subMs))
+}
+
+/**
+ * Validate topic name
+ */
+function validateTopicName(topic: string): void {
+  if (!topic || typeof topic !== 'string') {
+    throw new Error('Topic name must be a non-empty string')
+  }
+
+  const trimmed = topic.trim()
+  if (trimmed.length === 0) {
+    throw new Error('Topic name cannot be empty or whitespace-only')
+  }
+
+  // Check for invalid characters
+  if (topic.includes('/') || topic.includes('\\')) {
+    throw new Error('Topic name cannot contain / or \\ characters')
+  }
+}
+
+/**
+ * Serialize a value for storage
+ * Handles special types and validates the value can be serialized
+ */
+function serializeValue<T>(value: T): T {
+  // Check for undefined
+  if (value === undefined) {
+    throw new Error('Cannot produce undefined value')
+  }
+
+  // Handle primitives - these are fine as-is
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value
+  }
+
+  // Handle BigInt - convert to string representation
+  if (typeof value === 'bigint') {
+    return String(value) as T
+  }
+
+  // Handle Date - convert to ISO string
+  if (value instanceof Date) {
+    return value.toISOString() as T
+  }
+
+  // Handle Uint8Array - convert to array for JSON serialization
+  if (value instanceof Uint8Array) {
+    return Array.from(value) as T
+  }
+
+  // Handle Map - convert to object
+  if (value instanceof Map) {
+    return Object.fromEntries(value) as T
+  }
+
+  // Handle Set - convert to array
+  if (value instanceof Set) {
+    return Array.from(value) as T
+  }
+
+  // Handle arrays
+  if (Array.isArray(value)) {
+    // Check each element
+    for (const item of value) {
+      checkSerializable(item)
+    }
+    return value
+  }
+
+  // Handle objects
+  if (typeof value === 'object') {
+    // Check for circular references by attempting JSON.stringify
+    try {
+      JSON.stringify(value)
+    } catch (error) {
+      if ((error as Error).message.includes('circular')) {
+        throw new Error('Cannot produce value with circular reference')
+      }
+      throw error
+    }
+
+    // Check for functions and symbols in object properties
+    checkSerializable(value)
+    return value
+  }
+
+  throw new Error(`Cannot serialize value of type ${typeof value}`)
+}
+
+/**
+ * Check if a value is serializable (no functions, symbols, etc.)
+ */
+function checkSerializable(value: unknown): void {
+  if (value === null || value === undefined) {
+    return
+  }
+
+  if (typeof value === 'function') {
+    throw new Error('Cannot produce value containing functions')
+  }
+
+  if (typeof value === 'symbol') {
+    throw new Error('Cannot produce value containing symbols')
+  }
+
+  if (typeof value === 'object') {
+    for (const key in value as Record<string, unknown>) {
+      const prop = (value as Record<string, unknown>)[key]
+      checkSerializable(prop)
+    }
+  }
+}
+
+/**
+ * Check if a value matches a MongoDB-style filter
+ */
+function matchesFilter(value: unknown, filter: QueryFilter): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+
+  const obj = value as Record<string, unknown>
+
+  for (const [key, condition] of Object.entries(filter)) {
+    const fieldValue = obj[key]
+
+    if (typeof condition === 'object' && condition !== null) {
+      const ops = condition as Record<string, unknown>
+
+      if ('$eq' in ops && fieldValue !== ops.$eq) return false
+      if ('$ne' in ops && fieldValue === ops.$ne) return false
+      if ('$gt' in ops && !(fieldValue as number > (ops.$gt as number))) return false
+      if ('$gte' in ops && !(fieldValue as number >= (ops.$gte as number))) return false
+      if ('$lt' in ops && !(fieldValue as number < (ops.$lt as number))) return false
+      if ('$lte' in ops && !(fieldValue as number <= (ops.$lte as number))) return false
+      if ('$in' in ops && !(ops.$in as unknown[]).includes(fieldValue)) return false
+      if ('$nin' in ops && (ops.$nin as unknown[]).includes(fieldValue)) return false
+      if ('$exists' in ops) {
+        const exists = fieldValue !== undefined
+        if (ops.$exists !== exists) return false
+      }
+      if ('$regex' in ops) {
+        const regex = new RegExp(ops.$regex as string)
+        if (!regex.test(String(fieldValue))) return false
+      }
+    } else {
+      // Direct equality check
+      if (fieldValue !== condition) return false
+    }
+  }
+
+  return true
+}
+
+/** Export the local storage class */
+export { LocalStorage as default }

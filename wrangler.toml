@@ -1,0 +1,51 @@
+# KafkaLake Cloudflare Workers configuration
+name = "kafkalake"
+main = "src/worker.ts"
+compatibility_date = "2025-01-29"
+compatibility_flags = ["nodejs_compat"]
+
+# R2 bucket for Delta Lake storage
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "kafkalake-data"
+
+# Partition Durable Object for coordination and buffering
+[[durable_objects.bindings]]
+name = "PARTITION"
+class_name = "PartitionDO"
+
+# Consumer group Durable Object for offset tracking
+[[durable_objects.bindings]]
+name = "CONSUMER_GROUP"
+class_name = "ConsumerGroupDO"
+
+# Webhook Durable Object for subscription management and delivery
+[[durable_objects.bindings]]
+name = "WEBHOOK"
+class_name = "WebhookDO"
+
+# Webhook Queue Durable Object for reliable webhook delivery with retries
+[[durable_objects.bindings]]
+name = "WEBHOOK_QUEUE"
+class_name = "WebhookQueueDO"
+
+# Metadata Durable Object for centralized topic registry
+[[durable_objects.bindings]]
+name = "METADATA"
+class_name = "MetadataDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PartitionDO", "ConsumerGroupDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["WebhookDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["WebhookQueueDO"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["MetadataDO"]

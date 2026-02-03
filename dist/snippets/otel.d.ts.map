@@ -1,0 +1,1 @@
+{"version":3,"file":"otel.d.ts","sourceRoot":"","sources":["../../src/snippets/otel.ts"],"names":[],"mappings":"AAAA,0EAA0E;AAC1E,OAAO,KAAK,EAAE,mBAAmB,EAAE,cAAc,EAAkB,MAAM,YAAY,CAAA;8BAEzD,cAAc,OAAO,mBAAmB;AAApE,wBAY2B;AAC3B,eAAO,MAAM,SAAS,KAAK,CAAA"}

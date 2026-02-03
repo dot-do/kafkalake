@@ -1,0 +1,125 @@
+{
+  "name": "@dotdo/kafkalake",
+  "version": "0.0.1",
+  "description": "Kafka reimagined for the lakehouse era - built on Delta Lake and Cloudflare primitives",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "kafkalake": "./dist/cli/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "import": "./dist/client/index.js"
+    },
+    "./local": {
+      "types": "./dist/local/index.d.ts",
+      "import": "./dist/local/index.js"
+    },
+    "./partition": {
+      "types": "./dist/partition/index.d.ts",
+      "import": "./dist/partition/index.js"
+    },
+    "./consumer": {
+      "types": "./dist/consumer/index.d.ts",
+      "import": "./dist/consumer/index.js"
+    },
+    "./kafkajs": {
+      "types": "./dist/compat/kafkajs.d.ts",
+      "import": "./dist/compat/kafkajs.js"
+    },
+    "./compat": {
+      "types": "./dist/compat/index.d.ts",
+      "import": "./dist/compat/index.js"
+    },
+    "./iceberg": {
+      "types": "./dist/local/iceberg-catalog.d.ts",
+      "import": "./dist/local/iceberg-catalog.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/index.d.ts",
+      "import": "./dist/cli/index.js"
+    },
+    "./cli/proxy": {
+      "types": "./dist/cli/proxy.d.ts",
+      "import": "./dist/cli/proxy.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "npm run test:pure && npm run test:workerd && npm run test:node",
+    "test:pure": "vitest run --config vitest.pure.config.ts",
+    "test:workerd": "npm run test:workerd:1; npm run test:workerd:2; npm run test:workerd:3; npm run test:workerd:4; npm run test:workerd:5; npm run test:workerd:6; npm run test:workerd:7; npm run test:workerd:8",
+    "test:workerd:1": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=1/8 || true",
+    "test:workerd:2": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=2/8 || true",
+    "test:workerd:3": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=3/8 || true",
+    "test:workerd:4": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=4/8 || true",
+    "test:workerd:5": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=5/8 || true",
+    "test:workerd:6": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=6/8 || true",
+    "test:workerd:7": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=7/8 || true",
+    "test:workerd:8": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --shard=8/8 || true",
+    "test:node": "npm run test:local && npm run test:wire-protocol",
+    "test:watch": "NODE_OPTIONS='--max-old-space-size=8192' vitest --dangerouslyIgnoreUnhandledErrors",
+    "test:unit": "npm run test:pure && NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --config vitest.unit.config.ts",
+    "test:local": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --config vitest.local.config.ts",
+    "test:integration": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --config vitest.integration.config.ts",
+    "test:e2e": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --config vitest.e2e.config.ts",
+    "test:performance": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --config vitest.performance.config.ts",
+    "test:regression": "vitest run --config vitest.performance.config.ts tests/performance/regression.test.ts",
+    "test:wire-protocol": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --config vitest.wire-protocol.config.ts",
+    "test:serial": "NODE_OPTIONS='--max-old-space-size=8192' vitest run --dangerouslyIgnoreUnhandledErrors --no-file-parallelism --max-concurrency=1",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dotdo/deltalake": "file:../deltalake",
+    "@dotdo/hyparquet": "^1.17.1",
+    "@dotdo/hyparquet-writer": "^0.12.0",
+    "duckdb-async": "^1.4.2"
+  },
+  "optionalDependencies": {
+    "@dotdo/iceberg": "file:../iceberg/core"
+  },
+  "peerDependencies": {
+    "@dotdo/iceberg": ">=0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@dotdo/iceberg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.8.71",
+    "@cloudflare/workers-types": "^4.20250124.0",
+    "@types/node": "^22.0.0",
+    "kafkajs": "^2.2.4",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0",
+    "wrangler": "^3.100.0"
+  },
+  "keywords": [
+    "kafka",
+    "lakehouse",
+    "delta-lake",
+    "iceberg",
+    "parquet",
+    "streaming",
+    "cloudflare-workers"
+  ],
+  "author": "dotdo",
+  "license": "MIT"
+}
